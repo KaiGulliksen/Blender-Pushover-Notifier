@@ -53,6 +53,9 @@ def render_complete_handler(scene):
     if not pushover_props.is_enabled:
         print("Pushover Notifier: Disabled, notification not sent.")
         return
+    if not bpy.app.online_access:
+        print("Pushover Notifier: Blender is running in offline mode.")
+        return
 
     blend_file_name = bpy.path.basename(bpy.context.blend_data.filepath)
     if not blend_file_name:
@@ -73,11 +76,20 @@ def render_complete_handler(scene):
     thread = threading.Thread(target=send_pushover_notification, args=(user_key, api_token, message))
     thread.start()
 
+
+def update_render_complete_handler(self, context):
+    if self.is_enabled and render_complete_handler not in bpy.app.handlers.render_complete:
+        bpy.app.handlers.render_complete.append(render_complete_handler)
+    elif render_complete_handler in bpy.app.handlers.render_complete:
+        bpy.app.handlers.render_complete.remove(render_complete_handler)
+
+
 class PushoverNotifierProperties(bpy.types.PropertyGroup):
     is_enabled: bpy.props.BoolProperty(
         name="Enable Notifier",
         description="Enable or disable Pushover notifications",
-        default=True,
+        default=False,
+        update=update_render_complete_handler
     ) # type: ignore
     
     user_key: bpy.props.StringProperty(
@@ -108,6 +120,14 @@ class PUSHOVER_OT_TestNotification(bpy.types.Operator):
     bl_label = "Send Test Notification"
     bl_options = {'REGISTER', 'UNDO'}
 
+    @classmethod
+    def poll(cls, context):
+        if bpy.app.online_access:
+            return True
+        
+        cls.poll_message_set('Blender is running in offline mode')
+        return False
+
     def execute(self, context):
         props = context.scene.pushover_notifier
         message = "This is a test notification from the Blender Pushover Addon."
@@ -131,21 +151,23 @@ class RENDER_PT_PushoverNotifierPanel(bpy.types.Panel):
     bl_region_type = 'WINDOW'
     bl_context = "render"
 
+    def draw_header(self, context):
+        layout = self.layout
+        layout.prop(context.scene.pushover_notifier, "is_enabled", text="")
+
     def draw(self, context):
         layout = self.layout
         pushover_props = context.scene.pushover_notifier
 
-        col = layout.column()
-        col.prop(pushover_props, "is_enabled")
+        layout.use_property_split = True
         
-        sub = col.column()
+        sub = layout.column()
         sub.active = pushover_props.is_enabled
         sub.prop(pushover_props, "user_key")
         sub.prop(pushover_props, "api_token")
-        sub.prop(pushover_props, "message_format") # <--- NEW: Added to UI
+        sub.prop(pushover_props, "message_format")
         
-        # <---  Added operator button to UI
-        sub.operator(PUSHOVER_OT_TestNotification.bl_idname, icon='PLAY')
+        layout.operator(PUSHOVER_OT_TestNotification.bl_idname, icon='PLAY')
 
 # ---  Added the new Operator to the classes list
 classes = (
@@ -158,8 +180,6 @@ def register():
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.pushover_notifier = bpy.props.PointerProperty(type=PushoverNotifierProperties)
-    if render_complete_handler not in bpy.app.handlers.render_complete:
-        bpy.app.handlers.render_complete.append(render_complete_handler)
 
 def unregister():
     if render_complete_handler in bpy.app.handlers.render_complete:
